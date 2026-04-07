@@ -32,14 +32,24 @@ def base_logs(root_cause: str, system_health: float, step_count: int) -> List[st
     ]
     if severity > 0.6:
         logs.append("CRITICAL: database performance severely degraded; table scan on orders table is hot")
-    return logs
+        
+    noise_pool = [
+        "INFO: Cache warmed successfully",
+        "DEBUG: pinging replica for replication lag",
+        "INFO: Background job completed vacuum analysis",
+        "DEBUG: Health check passed",
+        "INFO: connection pool refreshed",
+        "DEBUG: authentication token verified"
+    ]
+    logs.extend(random.sample(noise_pool, random.randint(2, 4)))
+    random.shuffle(logs)
+    return logs[:8]
 
 def base_metrics(root_cause: str, system_health: float, step_count: int) -> Dict[str, float]:
     severity = 1.0 - system_health
-    # FIX 1: Never allow latency/cpu = 0
     return {
-        "query_latency_ms": 200.0 + severity * 800.0,
-        "cpu_utilization": 0.15 + severity * 0.45,
-        "rows_examined_per_exec": 50000.0 + severity * 200000.0,
+        "query_latency_ms": random.uniform(800.0, 1500.0),
+        "cpu_utilization": random.uniform(0.30, 0.55),
+        "rows_examined_per_exec": random.uniform(800000.0, 1200000.0),
         "index_usage_ratio": max(0.05, min(0.95, 1.0 - severity))
     }

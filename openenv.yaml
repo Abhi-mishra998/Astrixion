@@ -1,6 +1,40 @@
 spec_version: 1
-name: dbre-environment
-type: space
+name: autonomous-db-sre
+type: environment
 runtime: fastapi
 app: server.app:app
 port: 8000
+description: Autonomous Database SRE Environment for incident simulation.
+action_space:
+  type: string
+  enum:
+    - inspect_logs
+    - inspect_metrics
+    - analyze_query
+    - check_indexes
+    - create_index
+    - check_locks
+    - kill_query
+    - check_config
+    - optimize_config
+    - optimize_query
+    - verify_recovery
+observation_space:
+  type: object
+  properties:
+    logs:
+      type: array
+      items: {type: string}
+    metrics:
+      type: object
+    signals:
+      type: array
+      items: {type: string}
+tasks:
+  - easy
+  - medium
+  - hard
+endpoints:
+  reset: /reset
+  step: /step
+  state: /state

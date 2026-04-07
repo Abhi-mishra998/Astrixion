@@ -43,17 +43,30 @@ def base_logs(root_cause: str, system_health: float, step_count: int) -> List[st
         "INFO: jemalloc reporting high memory fragmentation",
         "CRITICAL: process memory usage approaching physical limit"
     ]
-    if root_cause == "cpu_saturation": return cpu_templates
-    if root_cause == "io_wait": return io_templates
-    return mem_templates
+    
+    if root_cause == "cpu_saturation": logs = cpu_templates.copy()
+    elif root_cause == "io_wait": logs = io_templates.copy()
+    else: logs = mem_templates.copy()
+        
+    noise_pool = [
+        "INFO: Cache warmed successfully",
+        "DEBUG: pinging replica for replication lag",
+        "INFO: Background job completed vacuum analysis",
+        "DEBUG: Health check passed",
+        "INFO: connection pool refreshed",
+        "DEBUG: authentication token verified"
+    ]
+    logs.extend(random.sample(noise_pool, random.randint(2, 4)))
+    random.shuffle(logs)
+    return logs[:8]
 
 def base_metrics(root_cause: str, system_health: float, step_count: int) -> Dict[str, float]:
     severity = 1.0 - system_health
     metrics = {
-        "cpu_utilization": 0.5 + severity * 0.45 if root_cause == "cpu_saturation" else 0.4,
-        "io_wait_ratio": 0.5 + severity * 0.45 if root_cause == "io_wait" else 0.25,
-        "memory_usage": 0.75 + severity * 0.20 if root_cause == "memory_pressure" else 0.5,
-        "query_latency_ms": 300.0 + severity * 1200.0,
-        "active_sessions": 20.0 + severity * 80.0
+        "cpu_utilization": random.uniform(0.85, 0.95) if root_cause == "cpu_saturation" else random.uniform(0.3, 0.5),
+        "io_wait_ratio": random.uniform(0.55, 0.75) if root_cause == "io_wait" else random.uniform(0.1, 0.2),
+        "memory_usage": random.uniform(0.85, 0.95) if root_cause == "memory_pressure" else random.uniform(0.4, 0.6),
+        "query_latency_ms": random.uniform(600.0, 900.0),
+        "active_sessions": float(int(random.uniform(30, 80)))
     }
     return metrics

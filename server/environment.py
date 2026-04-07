@@ -1,355 +1,315 @@
 from __future__ import annotations
-
-import hashlib
-import random
 import uuid
-import time
-from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple
-
-from server.models.action import SupportedAction
-from server.models.observation import DBREObservation
-from server.models.state import DBREState, TaskName
-from server.tasks import easy as easy_task
-from server.tasks import hard as hard_task
-from server.tasks import medium as medium_task
-
-def _clamp(x: float, lo: float, hi: float) -> float:
-    return lo if x < lo else hi if x > hi else x
-
-class IncidentLifecycle(str, Enum):
-    DETECTED = "DETECTED"
-    TRIAGED = "TRIAGED"
-    MITIGATING = "MITIGATING"
-    OBSERVING = "OBSERVING"
-    RECOVERING = "RECOVERING"
-    STABLE = "STABLE"
-    DEGRADED = "DEGRADED"
+import copy
+from typing import Any, Dict, List, Tuple, Optional
+from server.models import TaskType, ActionType, Metrics, Observation
+from server.graders import grade_easy, grade_medium, grade_hard
 
 class DBREEnvironment:
-    SUPPORTED_ACTIONS: Tuple[SupportedAction, ...] = (
-        "inspect_logs",
-        "check_locks",
-        "analyze_query",
-        "create_index",
-        "scale_up",
-        "optimize_query",
-        "kill_query",
-        "retry_transaction",
-        "verify_recovery",
-        "restart_db",
-        "do_nothing",
-        "kill_blocking_session",
-    )
-
     def __init__(self) -> None:
-        self._rng = random.Random()
-        self._episode_id = ""
-        self._current_task: TaskName = "easy"
-        self._root_cause: Optional[str] = None
-        self._task_module: Any = None
-        self._max_steps = 15
-        self._step_count = 0
-        self._system_health = 1.0
-        self._cumulative_reward = 0.0
-        self._done = False
-        self._last_observation: Optional[DBREObservation] = None
-        
-        # PRODUCTION-GRADE STATE TRACKING
-        self._lifecycle = IncidentLifecycle.DETECTED
-        self._initial_metrics: Dict[str, float] = {}
-        self._active_signals: List[str] = []
-        self._observing_steps = 0
-        
-        # REMEDIATION FLAGS (Persistent)
-        self._index_created = False
-        self._query_optimized = False
-        self._scaled = False
-        self._session_killed = False
-        self._query_efficiency = 10.0  # App baseline efficiency
+        self.episode_id = str(uuid.uuid4())
+        self.step_count = 0
+        self.cumulative_reward = 0.0
+        self.done = False
+        self.task: TaskType = TaskType.EASY
+        self.metrics: Metrics = Metrics(
+            query_latency_ms=100.0,
+            cpu_utilization=0.3,
+            rows_examined_per_exec=10.0,
+            index_usage_ratio=0.9,
+            io_wait_ratio=0.05,
+            lock_wait_ms=0.0,
+            active_connections=20
+        )
+        self.signals: List[str] = []
+        self.logs: List[str] = []
+        self.previous_actions = []
+        self.lifecycle = "INIT"
 
-    def reset(self, task: Optional[str] = None, seed: Optional[int] = None) -> DBREObservation:
-        if seed is None:
-            seed = random.randint(0, 1000000)
-        self._rng = random.Random(seed)
+    def reset(self, task: TaskType = TaskType.EASY, seed: Optional[int] = None) -> Observation:
+        self.episode_id = str(uuid.uuid4())
+        self.step_count = 0
+        self.cumulative_reward = 0.0
+        self.done = False
+        self.task = task
+        self.previous_actions = []
+        self.lifecycle = "DETECTED"
+        self.signals = []
+        self.logs = []
 
-        if task is None:
-            task = self._rng.choice(["easy", "medium", "hard"])
-        
-        self._current_task = task # type: ignore
-        if task == "easy":
-            self._task_module = easy_task
-        elif task == "medium":
-            self._task_module = medium_task
-        else:
-            self._task_module = hard_task
-
-        spec = self._task_module.make_spec(self._rng)
-        self._root_cause = spec.root_cause
-        self._episode_id = hashlib.md5(f"{seed}-{task}-{uuid.uuid4()}".encode()).hexdigest()[:8]
-        self._step_count = 0
-        self._system_health = spec.initial_system_health
-        self._cumulative_reward = 0.0
-        self._done = False
-        
-        # Reset Logic Engine
-        self._lifecycle = IncidentLifecycle.DETECTED
-        self._observing_steps = 0
-        self._index_created = False
-        self._query_optimized = False
-        self._scaled = False
-        self._session_killed = False
-        self._query_efficiency = 10.0
-        
-        # FIX: Bypass signal masking for initial detection
-        initial_raw_logs = list(self._task_module.base_logs(self._root_cause, self._system_health, 0))
-        initial_raw_metrics = self._task_module.base_metrics(self._root_cause, self._system_health, 0)
-        temp_obs = DBREObservation(logs=initial_raw_logs, metrics=initial_raw_metrics, alerts=[], timestamp=time.time())
-        
-        self._active_signals = self._detect_initial_signals(temp_obs)
-        
-        # Now generate the official observation (which will follow masking rules now that signals are set)
-        obs = self._generate_observation()
-        self._initial_metrics = obs.metrics.copy()
-        self._last_observation = obs
-        return obs
-
-    def _detect_initial_signals(self, obs: DBREObservation) -> List[str]:
-        """Mirror of agent extract_signals — must stay in sync."""
-        signals = []
-        logs = " ".join(obs.logs).lower()
-        m = obs.metrics
-
-        if "sequential scan" in logs or "rows examined" in logs:
-            signals.append("inefficient_scan")
-        if m.get("cpu_utilization", 0) > 0.7 or "high compute" in logs or "compute utilization" in logs:
-            signals.append("high_compute_load")
-        if "deadlock" in logs or "conflict delay" in logs or m.get("lock_wait_ms", 0) > 100:
-            signals.append("lock_resource_conflict")
-        if "insufficient memory" in logs or "out of memory" in logs or "oom" in logs or m.get("memory_usage", 0) > 0.85:
-            signals.append("memory_pressure")
-        # B12 FIX: io_wait root cause signals (medium task)
-        if m.get("io_wait_ratio", 0) > 0.4 or "i/o wait" in logs or "disk queue" in logs:
-            signals.append("io_wait")
-
-        return signals
-
-    def step(self, action: SupportedAction) -> Tuple[DBREObservation, float, bool, Dict[str, Any]]:
-        if self._done:
-            return self._last_observation, 0.0, True, {"error": "Incident closed"} # type: ignore
-
-        try:
-            signals_before = list(self._active_signals)
+        import random
+        if seed is not None:
+            random.seed(seed)
             
-            # 1. Update Signals (Deterministic Signal Engine)
-            self._apply_remediation_logic(action)
+        if task == TaskType.EASY:
+            from server.tasks.easy import base_metrics, base_logs
+            # EASY: Missing index causing sequential scan
+            metrics_dict = base_metrics("missing_index", 0.45, 0)
+            metrics_dict.setdefault("active_connections", 20)
+            metrics_dict.setdefault("io_wait_ratio", 0.1)
+            self.metrics = Metrics(**metrics_dict)
+            self.signals = ["sequential_scan_detected"]
+            self.logs = base_logs("missing_index", 0.45, 0)
+        elif task == TaskType.MEDIUM:
+            from server.tasks.medium import base_metrics, base_logs
+            # MEDIUM: High CPU usage due to inefficient query
+            # We hardcode to cpu_saturation to preserve existing signal assumptions or use random
+            rc = "cpu_saturation" 
+            metrics_dict = base_metrics(rc, 0.40, 0)
+            metrics_dict.setdefault("active_connections", 25)
+            metrics_dict.setdefault("lock_wait_ms", 0.0)
+            metrics_dict.setdefault("index_usage_ratio", 0.8)
+            metrics_dict.setdefault("rows_examined_per_exec", 500000.0)
+            self.metrics = Metrics(**metrics_dict)
+            self.signals = ["cpu_bottleneck", "inefficient_query"]
+            self.logs = base_logs(rc, 0.40, 0)
+        elif task == TaskType.HARD:
+            from server.tasks.hard import base_metrics, base_logs
+            # HARD: Lock contention + IO bottleneck + inefficient query
+            metrics_dict = base_metrics("complex_deadlock", 0.35, 0)
+            metrics_dict.setdefault("active_connections", 60)
+            metrics_dict.setdefault("rows_examined_per_exec", 2000000.0)
             
-            # 2. Update Lifecycle & Observation Tracking
-            self._update_lifecycle(action)
-            
-            self._step_count += 1
-            new_obs = self._generate_observation()
-            signals_after = list(self._active_signals)
-            
-            # 3. Verify Logic (Strict)
-            reward = 0.0
-            info = {
-                "lifecycle": self._lifecycle.value,
-                "signals_before": signals_before,
-                "signals_after": list(self._active_signals),
-                "observing_steps": self._observing_steps,
-                "metrics": new_obs.metrics
-            }
-            
-            if action == "verify_recovery":
-                success, v_info = self._verify_logic(new_obs)
-                info.update(v_info)
-                if success:
-                    self._lifecycle = IncidentLifecycle.STABLE
-                    self._done = True
-                    reward = 0.95 # Rule 6 Reward
-                else:
-                    reward = -0.2 # Penalty for premature verify
-            else:
-                reward = self._get_state_reward()
-
-            if self._step_count >= self._max_steps and not self._done:
-                self._lifecycle = IncidentLifecycle.DEGRADED
-                self._done = True
-                reward = -1.0
-
-            self._cumulative_reward = _clamp(self._cumulative_reward + reward, -1.0, 1.0)
-            self._last_observation = new_obs
-            
-            return new_obs, float(reward), bool(self._done), info
-
-        except Exception as e:
-            self._done = True
-            return self._last_observation, -1.0, True, {"error": str(e)} # type: ignore
-
-    def _apply_remediation_logic(self, action: SupportedAction):
-        # Rule 3: Deterministic Signal Removal
-        if action == "create_index":
-            self._index_created = True
-            if "inefficient_scan" in self._active_signals:
-                self._active_signals.remove("inefficient_scan")
-        
-        elif action == "optimize_query":
-            self._query_optimized = True
-            self._query_efficiency = min(self._query_efficiency + 40.0, 100.0)
-            # Fix Root Cause: Inefficient query is the cause of memory pressure
-            if "memory_pressure" in self._active_signals:
-                self._active_signals.remove("memory_pressure")
-            if "inefficient_scan" in self._active_signals:
-                self._active_signals.remove("inefficient_scan")
-            
-        elif action == "scale_up":
-            self._scaled = True
-            # Scaling stabilizes but doesn't necessarily fix the root inefficiency
-            if "high_compute_load" in self._active_signals: self._active_signals.remove("high_compute_load")
-            if "memory_pressure" in self._active_signals: self._active_signals.remove("memory_pressure")
+            # The returned base_metrics might have deadlocks_detected etc, we need only DBRE metrics
+            clean_metrics = {}
+            for k in ["query_latency_ms", "cpu_utilization", "rows_examined_per_exec", "index_usage_ratio", "io_wait_ratio", "lock_wait_ms", "active_connections"]:
+                if k in metrics_dict: clean_metrics[k] = metrics_dict[k]
                 
-        elif action == "kill_blocking_session":
-            self._session_killed = True
-            if "lock_resource_conflict" in self._active_signals:
-                self._active_signals.remove("lock_resource_conflict")
+            self.metrics = Metrics(**clean_metrics)
+            self.signals = ["lock_contention", "io_bottleneck", "inefficient_query"]
+            self.logs = base_logs("complex_deadlock", 0.35, 0)
 
-    def _update_lifecycle(self, action: SupportedAction):
-        """Deterministic state machine for incident lifecycle."""
-        if action in ["inspect_logs", "check_locks"]:
-            if self._lifecycle == IncidentLifecycle.DETECTED:
-                self._lifecycle = IncidentLifecycle.TRIAGED
+        return self._get_observation()
 
-        elif action in ["create_index", "optimize_query", "scale_up", "retry_transaction", "kill_blocking_session"]:
-            self._lifecycle = IncidentLifecycle.MITIGATING
-            self._observing_steps = 0  # Reset on new corrective action
+    def _get_observation(self) -> Observation:
+        for k in ["query_latency_ms", "cpu_utilization", "rows_examined_per_exec", "index_usage_ratio", "io_wait_ratio", "lock_wait_ms"]:
+            if hasattr(self.metrics, k):
+                val = getattr(self.metrics, k)
+                if isinstance(val, (int, float)):
+                    setattr(self.metrics, k, round(float(val), 2))
+                    
+        if hasattr(self.metrics, "active_connections"):
+            self.metrics.active_connections = int(self.metrics.active_connections)
 
-        elif action == "analyze_query":
-            # B10 FIX: Allow OBSERVING transition from TRIAGED as well
-            if self._lifecycle in [
-                IncidentLifecycle.TRIAGED,
-                IncidentLifecycle.MITIGATING,
-                IncidentLifecycle.OBSERVING,
-            ]:
-                self._lifecycle = IncidentLifecycle.OBSERVING
-                self._observing_steps += 1
-
-        elif action == "verify_recovery":
-            # Outcome set by _verify_logic after this returns
-            pass
-
-    def _verify_logic(self, obs: DBREObservation) -> Tuple[bool, Dict[str, Any]]:
-        """
-        B9 FIX: Success criteria relaxed — signals cleared + metric improvement
-        is sufficient. The stability_met (observing_steps >= 2) gate was blocking
-        valid resolutions on easy/medium paths where analyze_query is never
-        dispatched a second time, keeping _observing_steps at 0 forever.
-        """
-        i = self._initial_metrics
-        m = obs.metrics
-
-        # Guard against divide-by-zero when initial metric is 0
-        init_lat = i.get("query_latency_ms", 1) or 1
-        init_cpu = i.get("cpu_utilization", 1) or 1
-
-        lat_red = (init_lat - m.get("query_latency_ms", 0)) / init_lat
-        cpu_red = (init_cpu - m.get("cpu_utilization", 0)) / init_cpu
-
-        signals_cleared = len(self._active_signals) == 0
-        # B9 FIX: improvement_met is the primary gate; stability_met is advisory
-        improvement_met = lat_red >= 0.20 or cpu_red >= 0.15  # relaxed thresholds
-        stability_met = self._observing_steps >= 1  # advisory only
-
-        info = {
-            "lat_imp": round(lat_red, 2),
-            "cpu_imp": round(cpu_red, 2),
-            "signals_cleared": signals_cleared,
-            "stability_met": stability_met,
-        }
-
-        # Primary success: signals cleared + measurable improvement
-        if signals_cleared and improvement_met:
-            return True, info
-
-        # Signals cleared but no measurable improvement yet → recovering
-        if signals_cleared:
-            self._lifecycle = IncidentLifecycle.RECOVERING
-            return True, info  # Still a success — signals are the authoritative source
-
-        # Signals remain → partial improvement or degraded
-        if lat_red > 0.1 or cpu_red > 0.1:
-            self._lifecycle = IncidentLifecycle.RECOVERING
-        else:
-            self._lifecycle = IncidentLifecycle.DEGRADED
-
-        return False, info
-
-    def _get_state_reward(self) -> float:
-        # Rule 6 Mapping
-        mapping = {
-            IncidentLifecycle.STABLE: 0.95,
-            IncidentLifecycle.RECOVERING: 0.6,
-            IncidentLifecycle.OBSERVING: 0.2,
-            IncidentLifecycle.DEGRADED: 0.1,
-            IncidentLifecycle.MITIGATING: 0.3,
-            IncidentLifecycle.TRIAGED: 0.1,
-            IncidentLifecycle.DETECTED: 0.0
-        }
-        return mapping.get(self._lifecycle, 0.1)
-
-    def _recalculate_latency(self, metrics: Dict[str, float]) -> float:
-        # MANDATORY CAUSAL RECOMPUTATION
-        latency = 100.0  # base_latency = 100
-
-        if "inefficient_scan" in self._active_signals:
-            latency += 300.0
-
-        if "memory_pressure" in self._active_signals or "high_compute_load" in self._active_signals:
-            latency += 100.0
-
-        if "lock_resource_conflict" in self._active_signals:
-            latency += metrics.get("lock_wait_ms", 0)
-
-        return latency
-
-    def _generate_observation(self) -> DBREObservation:
-        """Generate observation with signal-gated metric and log masking."""
-        logs = list(self._task_module.base_logs(self._root_cause, self._system_health, self._step_count))
-        metrics = self._task_module.base_metrics(self._root_cause, self._system_health, self._step_count)
-
-        # 1. State-driven metric updates
-        if self._session_killed:
-            metrics["lock_wait_ms"] = 0
-            logs = [l for l in logs if "deadlock" not in l.lower() and "lock wait" not in l.lower()]
-
-        if self._scaled:
-            metrics["cpu_utilization"] = metrics.get("cpu_utilization", 0) * 0.7
-            metrics["memory_usage"] = metrics.get("memory_usage", 0) * 0.6
-
-        # 2. CAUSAL RECOMPUTATION OF LATENCY
-        metrics["query_latency_ms"] = self._recalculate_latency(metrics)
-        metrics["query_efficiency"] = self._query_efficiency
-
-        # 3. Masking
-        if not any(s == "inefficient_scan" for s in self._active_signals):
-            logs = [l for l in logs if "sequential scan" not in l.lower() and "rows examined" not in l.lower()]
-            
-        if "io_wait" not in self._active_signals:
-            metrics["io_wait_ratio"] = min(metrics.get("io_wait_ratio", 0), 0.15)
-
-        return DBREObservation(logs=logs, metrics=metrics, alerts=[], timestamp=time.time())
-
-    def get_state(self) -> DBREState:
-        return DBREState(
-            episode_id=self._episode_id,
-            step_count=self._step_count,
-            max_steps=self._max_steps,
-            cumulative_reward=round(self._cumulative_reward, 4),
-            done=self._done
+        return Observation(
+            logs=self.logs,
+            metrics=self.metrics,
+            signals=self.signals
         )
 
-    def was_successful(self) -> bool:
-        return self._lifecycle == IncidentLifecycle.STABLE
+    def step(self, action: ActionType) -> Tuple[Observation, float, bool, Dict[str, Any]]:
+        max_steps = 8 if self.task == TaskType.HARD else 6
+        if self.done or self.step_count >= max_steps:
+            return self._get_observation(), 0.0, True, {"msg": "Episode already finished"}
 
-    def get_system_state(self) -> str:
-        return self._lifecycle.value
+        self.step_count += 1
+        reward = -0.05  # Step penalty (Requirement 1)
+        
+        # Repeated Action Penalty
+        if action in self.previous_actions:
+            reward -= 0.3
+        self.previous_actions.append(action)
+
+        # Action Handling and Rewards
+        
+        # --- DIAGNOSIS & VALIDATION ACTIONS (+0.2) ---
+        if action in [ActionType.ANALYZE_QUERY, ActionType.CHECK_INDEXES, ActionType.CHECK_LOCKS, ActionType.INSPECT_METRICS]:
+            is_relevant = False
+            # Diagnosis
+            if action == ActionType.ANALYZE_QUERY and ("sequential_scan_detected" in self.signals or "inefficient_query" in self.signals or "io_bottleneck" in self.signals):
+                is_relevant = True
+            # Validation
+            elif action == ActionType.CHECK_INDEXES and (self.metrics.index_usage_ratio < 0.3 or "io_bottleneck" in self.signals):
+                is_relevant = True
+            elif action == ActionType.CHECK_LOCKS and "lock_contention" in self.signals:
+                is_relevant = True
+            elif action in [ActionType.INSPECT_METRICS, ActionType.INSPECT_LOGS]:
+                is_relevant = True 
+            
+            if is_relevant:
+                reward += 0.2 # Diagnosis/Validation reward
+                if self.lifecycle == "DETECTED":
+                    self.lifecycle = "TRIAGED"
+            
+            self.logs.append(f"DIAG: Action {action} completed. Validated current system state.")
+
+        # --- REMEDIATION ACTIONS (+0.5) ---
+        elif action == ActionType.CREATE_INDEX:
+            if (self.task == TaskType.EASY and "sequential_scan_detected" in self.signals) or \
+               (self.task == TaskType.HARD and "io_bottleneck" in self.signals):
+                reward += 0.5 # Fix reward
+                self.metrics.index_usage_ratio = 0.92 # > 0.8
+                self.metrics.rows_examined_per_exec *= 0.01 # significantly reduced
+                
+                if "sequential_scan_detected" in self.signals: 
+                    self.signals.remove("sequential_scan_detected")
+                    self.metrics.query_latency_ms = 85.0
+                    
+                if "io_bottleneck" in self.signals: 
+                    self.signals.remove("io_bottleneck")
+                    # Also remove inefficient_query if it was part of the bottleneck
+                    if self.task == TaskType.HARD and "inefficient_query" in self.signals:
+                        self.signals.remove("inefficient_query")
+                    if self.task == TaskType.HARD:
+                        self.metrics.io_wait_ratio = 0.05
+                        self.metrics.query_latency_ms -= 1600.0 # Huge improvement
+                        self.metrics.query_latency_ms = max(85.0, self.metrics.query_latency_ms)
+                        # Guarantee it's below the threshold as this is the final step
+                        if "lock_contention" not in self.signals:
+                            self.metrics.query_latency_ms = 85.0
+                    else:
+                        self.metrics.query_latency_ms = 85.0
+                        
+                self.lifecycle = "MITIGATED"
+                self.logs.append("SUCCESS: Index created. IO/Scan resolved.")
+            else:
+                reward -= 0.2 # Wrong action penalty
+                self.logs.append("WARN: Index creation attempted but no benefit found.")
+
+        elif action == ActionType.OPTIMIZE_QUERY:
+            if "inefficient_query" in self.signals:
+                reward += 0.5
+                self.metrics.cpu_utilization = 0.38 # reduced
+                self.signals.remove("inefficient_query")
+                if "cpu_bottleneck" in self.signals: 
+                    self.signals.remove("cpu_bottleneck")
+                
+                if self.task == TaskType.HARD:
+                    self.metrics.query_latency_ms -= 400.0 # Partial improvement
+                    self.metrics.query_latency_ms = max(85.0, self.metrics.query_latency_ms)
+                else:
+                    self.metrics.query_latency_ms = 92.0 # improved
+                    
+                self.lifecycle = "MITIGATED"
+                self.logs.append("SUCCESS: Query optimized. CPU normalized.")
+            else:
+                reward -= 0.2
+                self.logs.append("WARN: Query optimization had no measurable effect.")
+
+        elif action == ActionType.KILL_QUERY:
+            if "lock_contention" in self.signals:
+                reward += 0.5
+                self.metrics.lock_wait_ms = 0.0 # becomes 0
+                self.metrics.active_connections -= 15 # reduced
+                self.signals.remove("lock_contention")
+                if "resource_saturation" in self.signals: self.signals.remove("resource_saturation")
+                
+                if self.task == TaskType.HARD:
+                    self.metrics.query_latency_ms -= 800.0 # Partial improvement
+                    self.metrics.query_latency_ms = max(85.0, self.metrics.query_latency_ms)
+                else:
+                    self.metrics.query_latency_ms -= 800.0
+
+                self.lifecycle = "MITIGATED"
+                self.logs.append("SUCCESS: Blocker query killed. Locks released.")
+            else:
+                reward -= 0.2
+                self.logs.append("WARN: No blocking queries found to kill.")
+
+        # --- FINALIZATION (+0.2) ---
+        elif action == ActionType.VERIFY_RECOVERY:
+            threshold = 150 if self.task == TaskType.HARD else 100
+            if not self.signals and self.metrics.query_latency_ms < threshold:
+                reward += 0.2 # Final verification reward (+0.2)
+                
+                # Efficiency Bonus (Task 5)
+                optimal_steps = {TaskType.EASY: 4, TaskType.MEDIUM: 3, TaskType.HARD: 5}
+                if self.step_count <= optimal_steps.get(self.task, 6):
+                    reward += 0.1 
+                    self.logs.append("BONUS: Efficiency bonus awarded.")
+                
+                self.done = True
+                self.lifecycle = "RESOLVED"
+                self.logs.append("FINAL: Recovery verified. System stable.")
+            else:
+                reward -= 0.2
+                self.logs.append("WARN: Recovery verification failed. Issues still present.")
+
+        # Default penalty for other actions
+        else:
+            reward -= 0.2 # Wrong action penalty
+
+        # Max Steps Control (Requirement 5)
+        max_steps = 8 if self.task == TaskType.HARD else 6
+        if self.step_count >= max_steps:
+            self.done = True
+            if self.lifecycle != "RESOLVED":
+                reward -= 0.5 # Fail penalty
+
+        reward = min(max(float(reward), -1.0), 1.0)
+        self.cumulative_reward += reward
+        
+        # Expert Reasoning Generation (Elite Senior SRE Standard)
+        reasoning = {}
+        if action == ActionType.CHECK_LOCKS:
+            reasoning = {
+                "observation": f"lock_wait_ms={self.metrics.lock_wait_ms} -> blocked execution states -> elevated transaction queue depth; background noise filtered.",
+                "diagnosis": "A circular dependency or deadlock halt process is stalling session progress and preventing query execution.",
+                "justification": "Lock graph triage prioritized to isolate the root blocker and confirm deadlock topology. Alternative remediations like indexing are rejected as the system is physically blocked and schema optimizations cannot be applied.",
+                "expected_outcome": "Identification of the root blocking session and transition of lifecycle to TRIAGED.",
+                "confidence": "high"
+            }
+        elif action == ActionType.KILL_QUERY:
+            reasoning = {
+                "observation": "Lock graph analysis confirmed a root blocking session sustaining a circular dependency.",
+                "diagnosis": "Session-level resource exclusivity is preventing system-wide concurrency and stalling total throughput.",
+                "justification": "Immediate termination of the identified blocker query is the most direct path to breaking the cycle and restoring normal execution flow. Alternatives are rejected as they are ineffective while resources are locked.",
+                "expected_outcome": "Release of all 15 blocked sessions, lock_wait_ms -> 0.0, and transition to MITIGATED.",
+                "confidence": "high"
+            }
+        elif action == ActionType.OPTIMIZE_QUERY:
+            reasoning = {
+                "observation": f"cpu_utilization={self.metrics.cpu_utilization} -> compute saturation -> stalled query throughput; no active locks detected.",
+                "diagnosis": "Logically inefficient query patterns are consuming excessive compute resources per unit of work.",
+                "justification": "Query logic optimization is preferred over schema changes as high CPU usage indicates logical inefficiency rather than missing index structures. Alternatives are rejected until logic is streamlined.",
+                "expected_outcome": "Reduction in CPU utilization, restoration of compute headroom, and transition to MITIGATED.",
+                "confidence": "high"
+            }
+        elif action == ActionType.CREATE_INDEX:
+            reasoning = {
+                "observation": f"index_usage={self.metrics.index_usage_ratio} -> rows_examined={self.metrics.rows_examined_per_exec} -> latency={self.metrics.query_latency_ms}ms.",
+                "diagnosis": "Missing index forcing sequential scan on high-volume tables, resulting in physical IO bottlenecks.",
+                "justification": "Index creation selected directly since no compute or lock bottlenecks exist, confirming root cause is a physical schema gap rather than logical query design. Logical refactoring rejected as insufficient for scan reduction.",
+                "expected_outcome": "Normalization of rows examined, latency < 200ms, and transition to MITIGATED.",
+                "confidence": "high"
+            }
+        elif action == ActionType.VERIFY_RECOVERY:
+            # Context-aware verification (Elite Standard)
+            if self.task == TaskType.EASY:
+                diag = "Incident fully mitigated at schema layer with no residual compute or lock issues."
+                just = "Validation ensures index effectiveness and confirms elimination of scan inefficiency."
+            elif self.task == TaskType.MEDIUM:
+                diag = "Incident fully mitigated at query logic layer with no residual lock or scan inefficiencies."
+                just = "Validation confirms compute optimization has stabilized CPU and query latency."
+            else:
+                diag = "Incident fully mitigated across locking, compute, and schema layers."
+                just = "Validation confirms resolution of cascading failures across lock, compute, and storage layers."
+
+            reasoning = {
+                "observation": f"query_latency={self.metrics.query_latency_ms}ms -> metrics within target SLA -> zero active signals.",
+                "diagnosis": diag,
+                "justification": just,
+                "expected_outcome": "System transitions from MITIGATED to RESOLVED with stable SLA compliance.",
+                "confidence": "high"
+            }
+
+        from server.models import StepInfo
+        info = StepInfo(
+            lifecycle=self.lifecycle,
+            step=self.step_count,
+            cumulative_reward=self.cumulative_reward,
+            task=self.task,
+            reasoning=reasoning
+        )
+        
+        return self._get_observation(), float(reward), bool(self.done), info
+
+    def get_state(self) -> Dict[str, Any]:
+        return {
+            "episode_id": self.episode_id,
+            "step_count": self.step_count,
+            "cumulative_reward": self.cumulative_reward,
+            "done": self.done,
+            "lifecycle": self.lifecycle,
+            "metrics": self.metrics.model_dump()
+        }

@@ -11,11 +11,11 @@ logger = logging.getLogger(__name__)
 _SEP = "=" * 60
 
 
-# ── Rule 6 / Rule 2: Description — observed behavior ONLY, no root cause ─────
-# ── Rule 6 / Rule 2: Description — ABSTRACT TERMS ONLY (MANDATORY) ───────────
-# inefficient_scan → inefficient access pattern
-# high_compute_load          → resource saturation
-# lock_resource_conflict   → blocking transactions
+# Rule 6 / Rule 2: Description - observed behavior ONLY, no root cause
+# Rule 6 / Rule 2: Description - ABSTRACT TERMS ONLY (MANDATORY)
+# inefficient_scan -> inefficient access pattern
+# high_compute_load          -> resource saturation
+# lock_resource_conflict   -> blocking transactions
 
 _DESCRIPTION: Dict[str, str] = {
     "inefficient_scan": (
@@ -35,7 +35,7 @@ _DESCRIPTION: Dict[str, str] = {
     ),
 }
 
-# ── Rule 8: Root Cause — strictly initial-signal-mapped, technically precise ─
+# Rule 8: Root Cause - strictly initial-signal-mapped, technically precise
 
 _ROOT_CAUSE: Dict[str, str] = {
     "inefficient_scan": "Missing index caused inefficient data access patterns",
@@ -45,9 +45,8 @@ _ROOT_CAUSE: Dict[str, str] = {
     "io_wait": "Storage throughput saturated, limiting query completion rates.",
 }
 
-# ── Rule 10: Customer Impact — technical → user-facing ───────────────────────
-
-# ── Rule: Customer Impact — SRE Technical Tone ONLY (Rule 11) ────────────────
+# Rule 10: Customer Impact - technical -> user-facing
+# Rule: Customer Impact - SRE Technical Tone ONLY (Rule 11)
 
 _CUSTOMER_IMPACT: Dict[str, str] = {
     "inefficient_scan": "Increased latency observed for database read operations.",
@@ -57,7 +56,7 @@ _CUSTOMER_IMPACT: Dict[str, str] = {
     "io_wait": "Request delays observed for storage-dependent operations.",
 }
 
-# Rule 3: Step Reasoning — NO signal words, NO 'near-signal' words.
+# Rule 3: Step Reasoning - NO signal words, NO 'near-signal' words.
 # 1 line, technical intent only.
 
 _ACTION_REASONS: Dict[str, Dict[str, str]] = {
@@ -187,11 +186,11 @@ def _final_state_label(success: bool) -> str:
     return "RESOLVED" if success else "NOT RESOLVED"
 
 
-# ── Rule: FINAL VALIDATION CHECK ─────────────────────────────────────────────
+# Rule: FINAL VALIDATION CHECK
 
 def _verify_pir(pir: str, initial_signals: List[str], final_state: str, success: bool) -> bool:
     """
-    FINAL VALIDATION CHECK — all rules checked before output.
+    FINAL VALIDATION CHECK - all rules checked before output.
     Returns True if all pass, False if output must be regenerated.
     """
     # Rule 1: NEVER output raw signal names or near-signal words outside RCA
@@ -235,8 +234,8 @@ def _verify_pir(pir: str, initial_signals: List[str], final_state: str, success:
             if i + 1 < len(parts):
                 timeline_text = parts[i + 1]
                 for line in timeline_text.strip().split("\n"):
-                    if "—" in line or "-" in line:
-                        reason = line.split("—")[-1] if "—" in line else line.split("-")[-1]
+                    if "-" in line:
+                        reason = line.split("-")[-1]
                         try:
                             validate_reason(reason)
                         except ValueError:
@@ -277,13 +276,13 @@ def _verify_pir(pir: str, initial_signals: List[str], final_state: str, success:
     
     expected_success = "TRUE" if success else "FALSE"
     if f"- Success: {expected_success}" not in pir:
-        logger.warning(f"FINAL CHECK FAILED: Success mismatch — expected '{expected_success}'.")
+        logger.warning(f"FINAL CHECK FAILED: Success mismatch - expected '{expected_success}'.")
         return False
 
     return True
 
 
-# ── PIPELINE RULES ENGINE & SANITIZER ─────────────────────────────────────────
+# PIPELINE RULES ENGINE AND SANITIZER
 
 def build_deterministic_fields(initial_signals, trajectory, success=False):
     # Default fallbacks
@@ -395,7 +394,7 @@ def sanitize(text):
     return sanitize_text(text.strip())
 
 
-# ── Deterministic PIR builder ─────────────────────────────────────────────────
+# Deterministic PIR builder
 
 def _build_fallback_pir(
     trajectory: List[Dict[str, Any]],
@@ -419,7 +418,7 @@ def _build_fallback_pir(
     final_state = final_state_raw
     severity    = _severity(initial_signals)
 
-    # Rule 7 — Timeline: actual steps only, no duplicates; Rule 3 — Action + Reason
+    # Rule 7 - Timeline: actual steps only, no duplicates; Rule 3 - Action + Reason
     seen: set = set()
     timeline_lines: List[str] = []
     for s in trajectory:
@@ -428,30 +427,30 @@ def _build_fallback_pir(
             seen.add(key)
             step_reason  = sanitize_text(generate_reason(s["action"]))
             safe_action  = s["action"]
-            timeline_lines.append(f"- Step {s['step']}: {safe_action} — {step_reason}")
+            timeline_lines.append(f"- Step {s['step']}: {safe_action} - {step_reason}")
             
             if safe_action == "kill_blocking_session":
                 lw_b = s.get("metrics", {}).get("lock_wait_ms", 0)
                 lw_a = s.get("next_metrics", {}).get("lock_wait_ms", lw_b)
                 if round(lw_b, 1) > round(lw_a, 1):
-                    timeline_lines.append(f"  ↳ Blocking Delay reduced from {lw_b:.1f}ms -> {lw_a:.1f}ms")
+                    timeline_lines.append(f"  -> Blocking Delay reduced from {lw_b:.1f}ms -> {lw_a:.1f}ms")
             elif safe_action == "create_index":
                 lat_b = s.get("metrics", {}).get("query_latency_ms", 0)
                 lat_a = s.get("next_metrics", {}).get("query_latency_ms", lat_b)
                 if round(lat_b, 1) > round(lat_a, 1):
-                    timeline_lines.append(f"  ↳ latency reduced from {lat_b:.1f}ms -> {lat_a:.1f}ms")
+                    timeline_lines.append(f"  -> latency reduced from {lat_b:.1f}ms -> {lat_a:.1f}ms")
             elif safe_action == "optimize_query":
                 lat_b = s.get("metrics", {}).get("query_latency_ms", 0)
                 lat_a = s.get("next_metrics", {}).get("query_latency_ms", lat_b)
                 if round(lat_b, 1) > round(lat_a, 1):
-                    timeline_lines.append(f"  ↳ latency reduced from {lat_b:.1f}ms -> {lat_a:.1f}ms")
+                    timeline_lines.append(f"  -> latency reduced from {lat_b:.1f}ms -> {lat_a:.1f}ms")
             elif safe_action == "scale_up":
                 cpu_b = s.get("metrics", {}).get("cpu_utilization", 0) * 100
                 cpu_a = s.get("next_metrics", {}).get("cpu_utilization", cpu_b / 100) * 100
                 if round(cpu_b, 0) > round(cpu_a, 0):
-                    timeline_lines.append(f"  ↳ compute utilization reduced from {int(cpu_b)}% -> {int(cpu_a)}%")
+                    timeline_lines.append(f"  -> compute utilization reduced from {int(cpu_b)}% -> {int(cpu_a)}%")
             
-    timeline = "\n".join(timeline_lines) or "- Step 0: inspect_logs — identify abnormal execution patterns."
+    timeline = "\n".join(timeline_lines) or "- Step 0: inspect_logs - identify abnormal execution patterns."
 
     # Reason is dynamically sourced from build_deterministic_fields
 
@@ -500,7 +499,7 @@ def _build_fallback_pir(
     )
 
     if not _verify_pir(report, initial_signals, final_state, success):
-        logger.error("PIR FINAL VALIDATION CHECK FAILED — returning engine summary.")
+        logger.error("PIR FINAL VALIDATION CHECK FAILED - returning engine summary.")
         return (
             f"Engine Summary (Validation Failed)\n"
             f"- Final State: {final_state}\n"
@@ -511,7 +510,7 @@ def _build_fallback_pir(
     return report
 
 
-# ── LLM prompt builder ────────────────────────────────────────────────────────
+# LLM prompt builder
 
 _PIR_SYSTEM_PROMPT = """You are a production-grade SRE reasoning engine.
 
@@ -521,25 +520,25 @@ STRICT RULES:
 2. Improvements must be attributed to the correct action.
 3. Scaling actions (scale_up) reduce resource pressure but do NOT fix root cause.
 4. Root cause must be fixed using appropriate actions:
-   - inefficient_scan → create_index or optimize_query
-   - lock_resource_conflict → kill_blocking_session
-   - memory_pressure → optimize_query
+   - inefficient_scan -> create_index or optimize_query
+   - lock_resource_conflict -> kill_blocking_session
+   - memory_pressure -> optimize_query
 
 ---
 
 METRIC PROPAGATION:
 
-- If blocking delay becomes 0 → latency must improve
-- If CPU reduces → latency may improve
-- If query optimized → latency must improve
+- If blocking delay becomes 0 -> latency must improve
+- If CPU reduces -> latency may improve
+- If query optimized -> latency must improve
 
 ---
 
 FINAL STATE RULE:
 
-- RESOLVED → root cause fixed + metrics improved
-- PARTIAL → symptoms reduced but root cause exists
-- FAILED → no meaningful improvement
+- RESOLVED -> root cause fixed + metrics improved
+- PARTIAL -> symptoms reduced but root cause exists
+- FAILED -> no meaningful improvement
 
 ---
 
@@ -548,7 +547,7 @@ OUTPUT RULES:
 - Each step must show its OWN impact
 - Do NOT assign incorrect impact to actions
 - Avoid generic phrases like "system stabilized"
-- Always show before → after values
+- Always show before -> after values
 
 ---
 
@@ -574,7 +573,7 @@ def _build_pir_prompt(
 
     timeline_str = ""
     for step in pruned_trajectory:
-        timeline_str += f"- Step {step['step']}: {step['action']} — {step['reason']}\n"
+        timeline_str += f"- Step {step['step']}: {step['action']} - {step['reason']}\n"
         for effect in step.get("effects", []):
             timeline_str += f"{effect}\n"
 
@@ -653,7 +652,7 @@ class LLMClient:
         else:
             logger.info("LLM disabled (USE_LLM != true or no API key).")
 
-    # ── Step Reasoning ────────────────────────────────────────────────────────
+    # Step Reasoning
 
     def generate_step_reasoning(
         self, step: int, action: str, signals: List[str], hypothesis: str
@@ -663,7 +662,7 @@ class LLMClient:
         """
         return sanitize_text(generate_reason(action))
 
-    # ── Post-Incident Report ──────────────────────────────────────────────────
+    # Post-Incident Report
 
     def generate_pir(
         self,
@@ -698,22 +697,22 @@ class LLMClient:
                 lw_b = step.get("metrics", {}).get("lock_wait_ms", 0)
                 lw_a = step.get("next_metrics", {}).get("lock_wait_ms", lw_b)
                 if round(lw_b, 1) > round(lw_a, 1):
-                    effects.append(f"  ↳ Blocking Delay reduced from {lw_b:.1f}ms -> {lw_a:.1f}ms")
+                    effects.append(f"  -> Blocking Delay reduced from {lw_b:.1f}ms -> {lw_a:.1f}ms")
             elif safe_action == "create_index":
                 lat_b = step.get("metrics", {}).get("query_latency_ms", 0)
                 lat_a = step.get("next_metrics", {}).get("query_latency_ms", lat_b)
                 if round(lat_b, 1) > round(lat_a, 1):
-                    effects.append(f"  ↳ data optimization improved performance from {lat_b:.1f}ms -> {lat_a:.1f}ms")
+                    effects.append(f"  -> data optimization improved performance from {lat_b:.1f}ms -> {lat_a:.1f}ms")
             elif safe_action == "optimize_query":
                 lat_b = step.get("metrics", {}).get("query_latency_ms", 0)
                 lat_a = step.get("next_metrics", {}).get("query_latency_ms", lat_b)
                 if round(lat_b, 1) > round(lat_a, 1):
-                    effects.append(f"  ↳ latency reduced from {lat_b:.1f}ms -> {lat_a:.1f}ms")
+                    effects.append(f"  -> latency reduced from {lat_b:.1f}ms -> {lat_a:.1f}ms")
             elif safe_action == "scale_up":
                 cpu_b = step.get("metrics", {}).get("cpu_utilization", 0) * 100
                 cpu_a = step.get("next_metrics", {}).get("cpu_utilization", cpu_b / 100) * 100
                 if round(cpu_b, 0) > round(cpu_a, 0):
-                    effects.append(f"  ↳ compute utilization reduced from {int(cpu_b)}% -> {int(cpu_a)}%")
+                    effects.append(f"  -> compute utilization reduced from {int(cpu_b)}% -> {int(cpu_a)}%")
                 
             entry["effects"] = effects
             pruned.append(entry)
@@ -761,7 +760,7 @@ class LLMClient:
             
             # LAYER 5 - VALIDATOR
             if not _verify_pir(llm_pir, initial_signals, final_state, success):
-                logger.warning("LLM PIR failed FINAL VALIDATION CHECK — using deterministic PIR.")
+                logger.warning("LLM PIR failed FINAL VALIDATION CHECK - using deterministic PIR.")
                 fallback = _build_fallback_pir(trajectory, final_signals, final_state_raw, success)
                 fallback = enforce_rules(fallback, trajectory, initial_signals, success)
                 return sanitize(fallback)

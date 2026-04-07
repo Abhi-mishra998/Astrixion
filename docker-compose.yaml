@@ -1,0 +1,39 @@
+version: '3.8'
+
+services:
+  # The DBRE environment FastAPI server
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - PORT=8000
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/state"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - dbre-net
+
+  # The Agent that runs against the server to test functionality
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # Depends on server being healthy before starting the test
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      - ENV_URL=http://server:8000
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-no-key}
+    command: ["python", "inference.py"]
+    networks:
+      - dbre-net
+
+networks:
+  dbre-net:
+    driver: bridge
