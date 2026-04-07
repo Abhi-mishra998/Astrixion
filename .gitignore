@@ -1,4 +1,4 @@
-<<<<<<< HEAD
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -222,4 +222,4 @@ venv/
 
 # Logs
 *.log
->>>>>>> 30433ba (final submission: production-ready OpenEnv SRE environment)
+

@@ -18,7 +18,7 @@ ENV PYTHONUNBUFFERED=1 \
     PORT=8000
 
 # Expose port
-EXPOSE 8000
+ENV PORT=7860
+EXPOSE 7860
 
-# Start FastAPI
-CMD ["python", "-m", "uvicorn", "server.app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "uvicorn", "server.app:app", "--host", "0.0.0.0", "--port", "7860"]

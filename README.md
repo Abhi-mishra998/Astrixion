@@ -1,62 +1,174 @@
-# Autonomous Database SRE: Elite Analysis Engine 🏆
 
-A production-grade, deterministic SRE simulation and incident resolution environment designed for FAANG-scale database reliability engineering.
+title: Astrixion SRE Environment
+emoji: 🚀
+colorFrom: blue
+colorTo: green
+sdk: docker
+app_port: 7860
 
-## 🌟 Elite SRE Excellence (100/100)
+Autonomous Database SRE Environment 🏆
 
-This system implements an **Elite SRE decision engine** that prioritizes deep architectural reasoning over simple lookup patterns. It successfully navigates multi-root cause failures (Locking, Compute, and physical Schema bottlenecks) with a single, deterministic, high-fidelity resolution logic.
+A production-grade OpenEnv environment simulating real-world database reliability incidents.
+Designed for training and evaluating AI agents in SRE (Site Reliability Engineering) workflows.
 
-### 🚀 High-Fidelity SRE Features
+⸻
 
-| Feature | Technical Implementation |
-| :--- | :--- |
-| **Causal-Chain Reasoning** | Every observation uses metric-to-impact correlation (e.g., `idx_usage -> rows_examined -> latency`). |
-| **Multi-Root Resolution** | Mandatory prioritization of **Locks → Query Logic → Physical Schema** ensuring the most direct path to recovery. |
-| **Context-Aware Justification** | Dynamic justifications that choose the most efficient remediation pathway based on current system bottlenecks. |
-| **SRE Lifecycle Standard** | Explicit state transition tracking: **DETECTED → TRIAGED → MITIGATED → RESOLVED**. |
-| **Elite Verification** | High-precision verification step that accurately identifies the mitigated layers (Schema, Logic, or Full Stack). |
+🚀 Overview
 
-## 🛠 Project Architecture
+This environment models how SRE engineers diagnose and resolve database performance issues using system metrics, logs, and signals.
 
-- **`inference.py`**: The Elite SRE Agent. Uses high-fidelity, reason-driven heuristics to resolve incidents with absolute precision.
-- **`server/app.py`**: The FastAPI-based environment server. Simulates production database telemetry and logs.
-- **`server/environment.py`**: The truth layer. Enforces deterministic state management and provides structured "Expert Reasoning" signals.
-- **`server/tasks/`**: Multi-tiered incident suite (Easy, Medium, Hard) featuring cascading failures and multi-layer bottlenecks.
-- **`server/graders.py`**: Rigorous, metric-based success verification and reward logic.
+The agent interacts through:
+	•	reset() → initialize incident
+	•	step(action) → take remediation action
+	•	state() → inspect current system state
 
-## 🏁 Execution Guide
+The goal is to detect → diagnose → mitigate → resolve incidents efficiently.
 
-### 1. Initialize Environment
-```bash
-./.venv/bin/pip install -r requirements.txt
-```
+⸻
 
-### 2. Start the Simulation Server
-```bash
-./.venv/bin/python3 -m server.app
-```
+⚙️ Action Space
 
-### 3. Run the Elite SRE Agent
-Run all tasks or specify a target level (easy, medium, hard):
-```bash
-./.venv/bin/python3 inference.py hard
-```
+The agent can take the following actions:
+	•	check_locks → inspect lock contention
+	•	kill_query → terminate blocking queries
+	•	optimize_query → improve inefficient SQL logic
+	•	create_index → fix missing index issues
+	•	verify_recovery → validate system stability
 
-### 4. Verify System Output
-The system outputs a standardized, deterministic block for every step:
-```text
-[START]
-[STEP 0] action=check_locks reason="Observation: lock_wait_ms=500 -> blocked states -> elevated queue depth. Diagnosis: Active deadlock halting progress. Justification: Lock graph triage prioritized to isolate root blocker. Expected Outcome: Transition to TRIAGED."
-...
-[END]
-```
+⸻
 
-## 🧠 SRE Reasoning Principles
+📊 Observation Space
 
-This engine follows the **High-Fidelity SRE mindset**:
-1. **Prioritize metrics over logs**: Explicitly filters noise (`ping`, `health`) to focus on SLIs.
-2. **Context-Aware Decisions**: Rejects sub-optimal paths (e.g. indexing during deadlocks) with comparative justifications.
-3. **Implicit Validation**: Every action is verified against its "Expected Outcome" before moving the system to the next lifecycle phase.
+Each step returns structured system data:
 
----
-**Built for the future of Autonomous Reliability Engineering.** 🏆
+Logs
+	•	Database execution logs
+	•	Query planner hints
+	•	Warning and error signals
+
+Metrics
+	•	query_latency_ms
+	•	cpu_utilization
+	•	rows_examined_per_exec
+	•	index_usage_ratio
+	•	io_wait_ratio
+	•	lock_wait_ms
+	•	active_connections
+
+Signals
+	•	sequential_scan_detected
+	•	high_cpu_usage
+	•	lock_contention
+
+⸻
+
+🎯 Tasks
+
+🟢 Task 1 — Easy
+
+Problem: Sequential scan causing high latency
+Goal: Improve query performance using indexing
+
+⸻
+
+🟡 Task 2 — Medium
+
+Problem: CPU saturation due to inefficient queries
+Goal: Optimize query logic
+
+⸻
+
+🔴 Task 3 — Hard
+
+Problem: Multi-root failure (locks + CPU + missing index)
+Goal: Resolve cascading system issues across layers
+
+⸻
+
+🧮 Reward Function
+
+The environment provides continuous feedback:
+	•	+0.2 → correct intermediate action
+	•	+1.0 → full resolution (RESOLVED state)
+	•	+0.1 → partial progress (MITIGATED)
+	•	-0.05 → neutral / exploratory action
+	•	-0.2 → incorrect or harmful action
+
+Rewards guide the agent toward efficient and correct resolution paths.
+
+⸻
+
+📏 Grading (0.0 → 1.0)
+
+Each task includes a deterministic grader:
+	•	1.0 → fully resolved
+	•	0.6 → partially mitigated
+	•	0.2 → minimal progress
+	•	0.0 → failure
+
+⸻
+
+🔄 Lifecycle
+
+Each episode follows:
+
+DETECTED → TRIAGED → MITIGATED → RESOLVED
+
+⸻
+
+🛠️ Project Structure
+	•	server/app.py → FastAPI server
+	•	server/environment.py → core environment logic
+	•	server/tasks/ → task definitions
+	•	server/graders.py → scoring logic
+	•	inference.py → baseline agent
+	•	openenv.yaml → environment metadata
+
+⸻
+
+▶️ Running Locally
+
+Install dependencies
+
+pip install -r requirements.txt
+
+Start server
+
+python -m server.app
+
+Run baseline agent
+
+python inference.py
+
+
+⸻
+
+🐳 Docker
+
+docker build -t astrixion-env .
+docker run -p 7860:7860 astrixion-env
+
+
+⸻
+
+🌍 Live Deployment
+
+Deployed on Hugging Face Spaces:
+
+👉 https://huggingface.co/spaces/Abhishek0786/astrixion-env
+
+⸻
+
+🧠 Key Design Principles
+	•	Real-world SRE simulation
+	•	Deterministic and reproducible outcomes
+	•	Multi-step reasoning environment
+	•	Meaningful reward shaping
+	•	Clean OpenEnv API compliance
+
+⸻
+
+🏁 Summary
+
+Astrixion provides a realistic, scalable environment for training AI agents in autonomous incident response and database reliability engineering.
+
