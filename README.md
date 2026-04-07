@@ -5,46 +5,81 @@ colorFrom: blue
 colorTo: green
 sdk: docker
 app_port: 7860
-
-Autonomous Database SRE Environment 🏆
-
-A production-grade OpenEnv environment simulating real-world database reliability incidents.
-Designed for training and evaluating AI agents in SRE (Site Reliability Engineering) workflows.
-
-⸻
-
-🚀 Overview
-
-This environment models how SRE engineers diagnose and resolve database performance issues using system metrics, logs, and signals.
-
-The agent interacts through:
-	•	reset() → initialize incident
-	•	step(action) → take remediation action
-	•	state() → inspect current system state
-
-The goal is to detect → diagnose → mitigate → resolve incidents efficiently.
+tags:
+	•	openenv
+	•	sre
+	•	devops
+	•	reinforcement-learning
+	•	ai-agents
+	•	simulation
 
 ⸻
 
-⚙️ Action Space
+Astrixion: Autonomous Database SRE Environment
+
+Astrixion is a deterministic SRE simulation environment designed to evaluate and train AI agents in database incident response scenarios.
+
+It models real-world reliability engineering workflows using structured telemetry, action-based remediation, and reward-driven evaluation.
+
+⸻
+
+What This Environment Does
+
+Traditional benchmarks evaluate what an AI says it would do.
+Astrixion evaluates what an AI actually does when:
+	•	Actions have consequences (state transitions)
+	•	Decisions affect system health metrics
+	•	Incorrect actions reduce reward
+	•	Multi-step reasoning is required
+
+⸻
+
+Core Capabilities
+	•	Deterministic SRE simulation (repeatable scenarios)
+	•	Multi-root incident modeling (locks, CPU, schema)
+	•	Structured observations (logs + metrics + signals)
+	•	Action-based remediation system
+	•	Reward-driven evaluation (RL compatible)
+	•	Lifecycle tracking (DETECTED → RESOLVED)
+
+⸻
+
+Environment API
+
+The system exposes a simple HTTP interface:
+
+POST /reset
+POST /step
+GET  /state
+
+Example
+
+curl -X POST http://localhost:7860/reset \
+-H "Content-Type: application/json" \
+-d '{"task":"easy"}'
+
+
+⸻
+
+Action Space
 
 The agent can take the following actions:
-	•	check_locks → inspect lock contention
-	•	kill_query → terminate blocking queries
-	•	optimize_query → improve inefficient SQL logic
-	•	create_index → fix missing index issues
-	•	verify_recovery → validate system stability
+	•	check_locks — inspect lock contention
+	•	kill_query — terminate blocking transactions
+	•	optimize_query — improve inefficient SQL logic
+	•	create_index — resolve sequential scan bottlenecks
+	•	verify_recovery — validate system stability
 
 ⸻
 
-📊 Observation Space
+Observation Space
 
 Each step returns structured system data:
 
 Logs
-	•	Database execution logs
-	•	Query planner hints
-	•	Warning and error signals
+	•	Query planner decisions
+	•	Execution warnings
+	•	Error signals
 
 Metrics
 	•	query_latency_ms
@@ -57,76 +92,86 @@ Metrics
 
 Signals
 	•	sequential_scan_detected
-	•	high_cpu_usage
+	•	cpu_bottleneck
 	•	lock_contention
+	•	io_bottleneck
 
 ⸻
 
-🎯 Tasks
+Tasks
 
-🟢 Task 1 — Easy
+Easy
 
-Problem: Sequential scan causing high latency
-Goal: Improve query performance using indexing
+Sequential scan due to missing index
+Goal: Improve performance using indexing
 
-⸻
+Medium
 
-🟡 Task 2 — Medium
-
-Problem: CPU saturation due to inefficient queries
+CPU saturation due to inefficient queries
 Goal: Optimize query logic
 
-⸻
+Hard
 
-🔴 Task 3 — Hard
+Multi-root failure:
+	•	Lock contention
+	•	CPU bottleneck
+	•	Missing index
 
-Problem: Multi-root failure (locks + CPU + missing index)
-Goal: Resolve cascading system issues across layers
-
-⸻
-
-🧮 Reward Function
-
-The environment provides continuous feedback:
-	•	+0.2 → correct intermediate action
-	•	+1.0 → full resolution (RESOLVED state)
-	•	+0.1 → partial progress (MITIGATED)
-	•	-0.05 → neutral / exploratory action
-	•	-0.2 → incorrect or harmful action
-
-Rewards guide the agent toward efficient and correct resolution paths.
+Goal: Resolve cascading failures across layers
 
 ⸻
 
-📏 Grading (0.0 → 1.0)
+Execution Model
 
-Each task includes a deterministic grader:
-	•	1.0 → fully resolved
-	•	0.6 → partially mitigated
-	•	0.2 → minimal progress
-	•	0.0 → failure
-
-⸻
-
-🔄 Lifecycle
-
-Each episode follows:
+The environment follows a structured SRE lifecycle:
 
 DETECTED → TRIAGED → MITIGATED → RESOLVED
 
-⸻
-
-🛠️ Project Structure
-	•	server/app.py → FastAPI server
-	•	server/environment.py → core environment logic
-	•	server/tasks/ → task definitions
-	•	server/graders.py → scoring logic
-	•	inference.py → baseline agent
-	•	openenv.yaml → environment metadata
+	•	Each action transitions system state
+	•	Incorrect actions reduce reward
+	•	Optimal decisions minimize steps
 
 ⸻
 
-▶️ Running Locally
+Reward System
+
+Action Outcome	Reward
+Correct step	+0.2
+Full resolution	+1.0
+Partial mitigation	+0.1
+Neutral step	-0.05
+Wrong action	-0.2
+
+
+⸻
+
+Example Agent Output
+
+[STEP 0] action=check_locks
+[STEP 1] action=kill_query
+[STEP 2] action=optimize_query
+[STEP 3] action=create_index
+[STEP 4] action=verify_recovery
+
+
+⸻
+
+Project Structure
+
+server/
+  app.py              # FastAPI server
+  environment.py      # Core simulation logic
+  tasks/              # Scenario definitions
+  graders.py          # Reward & scoring logic
+
+inference.py          # Baseline SRE agent
+openenv.yaml          # Environment metadata
+Dockerfile            # Deployment configuration
+
+
+⸻
+
+Running Locally
 
 Install dependencies
 
@@ -136,14 +181,14 @@ Start server
 
 python -m server.app
 
-Run baseline agent
+Run agent
 
 python inference.py
 
 
 ⸻
 
-🐳 Docker
+Docker Deployment
 
 docker build -t astrixion-env .
 docker run -p 7860:7860 astrixion-env
@@ -151,24 +196,48 @@ docker run -p 7860:7860 astrixion-env
 
 ⸻
 
-🌍 Live Deployment
+Live Deployment
 
-Deployed on Hugging Face Spaces:
+Hugging Face Space:
 
-👉 https://huggingface.co/spaces/Abhishek0786/astrixion-env
+https://huggingface.co/spaces/Abhishek0786/astrixion-env
 
 ⸻
 
-🧠 Key Design Principles
-	•	Real-world SRE simulation
-	•	Deterministic and reproducible outcomes
+Design Principles
+	•	Deterministic and reproducible execution
+	•	Realistic SRE decision modeling
 	•	Multi-step reasoning environment
-	•	Meaningful reward shaping
-	•	Clean OpenEnv API compliance
+	•	Reward-driven learning compatibility
+	•	Clean API for agent interaction
 
 ⸻
 
-🏁 Summary
+Limitations
+	•	Uses simulated telemetry (not real databases)
+	•	No real-time monitoring integration
+	•	Rule-based baseline agent (not fully LLM-driven)
+	•	Single-agent environment (no distributed coordination)
 
-Astrixion provides a realistic, scalable environment for training AI agents in autonomous incident response and database reliability engineering.
+⸻
 
+Future Work
+	•	Integration with real databases (PostgreSQL)
+	•	Prometheus / observability pipeline support
+	•	LLM-based decision agents
+	•	Multi-agent coordination
+	•	Benchmark leaderboard
+
+⸻
+
+Summary
+
+Astrixion provides a structured environment for training and evaluating AI systems in autonomous database reliability engineering.
+
+It bridges the gap between static benchmarks and real-world decision systems by introducing action-based, stateful evaluation.
+
+⸻
+
+
+
+⸻
