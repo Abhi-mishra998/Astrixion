@@ -279,6 +279,3 @@ ENV_MODE=mock python inference.py
 }
 ```
 
-## License
-
-BSD-3-Clause License (see LICENSE)
